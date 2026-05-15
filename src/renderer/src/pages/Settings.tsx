@@ -224,58 +224,76 @@ export function Settings() {
         {/* Activity Capture */}
         <section>
           <h3 className="text-sm font-semibold text-gray-900 mb-1">Activity Capture</h3>
-          <p className="text-xs text-gray-400 mb-3">Screenshots are stored locally and sent to your configured AI provider.</p>
-          <div className="space-y-3">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.captureWindowTitle ?? true}
-                onChange={e => setSettings(s => ({ ...s, captureWindowTitle: e.target.checked }))}
-                className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
-              />
-              <span className="text-sm text-gray-700">Capture active window titles</span>
-            </label>
+          <p className="text-xs text-gray-400 mb-3">AutoBiller watches what you're working on and turns it into billing entries automatically.</p>
+          <div className="space-y-4">
 
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.captureScreenshots ?? true}
-                onChange={e => setSettings(s => ({ ...s, captureScreenshots: e.target.checked }))}
-                className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
-              />
-              <span className="text-sm text-gray-700">Take periodic screenshots for AI analysis</span>
-            </label>
+            <div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.captureWindowTitle ?? true}
+                  onChange={e => setSettings(s => ({ ...s, captureWindowTitle: e.target.checked }))}
+                  className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
+                />
+                <span className="text-sm text-gray-700">Track active window</span>
+              </label>
+              <p className="text-xs text-gray-400 mt-0.5 ml-5">Records which app and document you have open (e.g. "Word — Smith Contract.docx").</p>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.captureScreenshots ?? true}
+                  onChange={e => setSettings(s => ({ ...s, captureScreenshots: e.target.checked }))}
+                  className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
+                />
+                <span className="text-sm text-gray-700">Periodic AI screenshots</span>
+              </label>
+              <p className="text-xs text-gray-400 mt-0.5 ml-5">Takes a screenshot every few minutes and asks your AI to describe what you're working on. Gives richer billing descriptions. Screenshots stay on your computer.</p>
+            </div>
 
             {(settings.captureScreenshots ?? true) && (
               <div className="ml-5">
-                <label className="text-xs text-gray-500 block mb-1">Screenshot interval (minutes)</label>
-                <input
-                  type="number" min="1" max="60"
-                  value={settings.screenshotIntervalMinutes ?? 5}
-                  onChange={e => setSettings(s => ({ ...s, screenshotIntervalMinutes: parseInt(e.target.value) || 5 }))}
-                  className="w-20 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
-                />
+                <label className="text-xs text-gray-500 block mb-1">Screenshot every</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number" min="1" max="60"
+                    value={settings.screenshotIntervalMinutes ?? 5}
+                    onChange={e => setSettings(s => ({ ...s, screenshotIntervalMinutes: parseInt(e.target.value) || 5 }))}
+                    className="w-16 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+                  />
+                  <span className="text-xs text-gray-500">minutes</span>
+                </div>
               </div>
             )}
 
             <div>
-              <label className="text-xs text-gray-500 block mb-1">Window poll interval (seconds)</label>
-              <input
-                type="number" min="5" max="60"
-                value={settings.windowPollIntervalSeconds ?? 10}
-                onChange={e => setSettings(s => ({ ...s, windowPollIntervalSeconds: parseInt(e.target.value) || 10 }))}
-                className="w-20 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
-              />
+              <label className="text-xs text-gray-500 block mb-1">Check active window every</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number" min="5" max="60"
+                  value={settings.windowPollIntervalSeconds ?? 10}
+                  onChange={e => setSettings(s => ({ ...s, windowPollIntervalSeconds: parseInt(e.target.value) || 10 }))}
+                  className="w-16 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+                />
+                <span className="text-xs text-gray-500">seconds</span>
+              </div>
+              <p className="text-xs text-gray-400 mt-1">How often AutoBiller checks what you have open. 10 seconds is a good default.</p>
             </div>
 
             <div>
-              <label className="text-xs text-gray-500 block mb-1">Min. activity duration (seconds)</label>
-              <input
-                type="number" min="10" max="600"
-                value={settings.minActivityDurationSeconds ?? 60}
-                onChange={e => setSettings(s => ({ ...s, minActivityDurationSeconds: parseInt(e.target.value) || 60 }))}
-                className="w-24 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
-              />
+              <label className="text-xs text-gray-500 block mb-1">Only record time spent over</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number" min="10" max="600"
+                  value={settings.minActivityDurationSeconds ?? 60}
+                  onChange={e => setSettings(s => ({ ...s, minActivityDurationSeconds: parseInt(e.target.value) || 60 }))}
+                  className="w-16 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+                />
+                <span className="text-xs text-gray-500">seconds in a window</span>
+              </div>
+              <p className="text-xs text-gray-400 mt-1">Ignores quick window switches. Set to 60s to skip anything you were in for less than a minute.</p>
             </div>
 
             <Button variant="secondary" size="sm" onClick={async () => {
