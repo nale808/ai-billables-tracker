@@ -67,7 +67,9 @@ export function Settings() {
       // Simple test: try to list models or ping the endpoint
       const { llm } = settings
       if (llm.provider === 'ollama') {
-        const res = await fetch(`${llm.baseUrl || 'http://localhost:11434'}/api/tags`)
+        const headers: Record<string, string> = {}
+        if (llm.apiKey) headers['Authorization'] = `Bearer ${llm.apiKey}`
+        const res = await fetch(`${llm.baseUrl || 'http://localhost:11434'}/api/tags`, { headers })
         if (!res.ok) throw new Error(`Status ${res.status}`)
       } else if (llm.provider === 'openai' || llm.provider === 'custom') {
         const base = llm.baseUrl || 'https://api.openai.com/v1'
@@ -90,7 +92,7 @@ export function Settings() {
     }
   }
 
-  const needsApiKey = ['openai', 'anthropic', 'google', 'openrouter', 'custom'].includes(settings.llm.provider)
+  const needsApiKey = ['openai', 'anthropic', 'google', 'openrouter', 'custom', 'ollama'].includes(settings.llm.provider)
   const needsBaseUrl = ['ollama', 'custom'].includes(settings.llm.provider)
   const models = PROVIDER_MODELS[settings.llm.provider]
 
@@ -135,7 +137,9 @@ export function Settings() {
 
             {needsApiKey && (
               <div>
-                <label className="text-xs text-gray-500 block mb-1">API Key</label>
+                <label className="text-xs text-gray-500 block mb-1">
+                  API Key{settings.llm.provider === 'ollama' ? ' (optional)' : ''}
+                </label>
                 <input
                   type="password"
                   value={settings.llm.apiKey ?? ''}
