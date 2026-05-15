@@ -1,4 +1,4 @@
-# AI Billables Tracker
+# AutoBiller
 
 A Windows desktop app that passively captures your work activity throughout the day and turns it into properly formatted legal billing entries, ready to review, approve, and export.
 
@@ -10,7 +10,7 @@ Built for attorneys who lose billable time to delayed time entry. Captures activ
 
 Most attorneys bill only a fraction of the time they actually work. The main reason is not that they did less work, it is that they forgot to track it, or reconstructing the day from memory at 5pm is painful and inaccurate.
 
-AI Billables Tracker runs quietly in the background. It watches what you are working on, groups related activities into billing entries, and writes the descriptions for you using your preferred AI model. You review the entries throughout the day, adjust anything that needs it, and approve them when they look right. At the end of the day you export a CSV.
+AutoBiller runs quietly in the background. It watches what you are working on, groups related activities into billing entries, and writes the descriptions for you using your preferred AI model. You review the entries throughout the day, adjust anything that needs it, and approve them when they look right. At the end of the day you export a CSV.
 
 ---
 
@@ -123,8 +123,8 @@ Export approved entries as a CSV file. The CSV includes date, client, matter, de
 
 ```bash
 # Clone the repo
-git clone https://github.com/yourname/ai-billables-tracker.git
-cd ai-billables-tracker
+git clone https://github.com/yourname/autobiller.git
+cd autobiller
 
 # Install dependencies
 npm install

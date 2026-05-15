@@ -13,7 +13,7 @@ function createWindow(): void {
     height: 750,
     minWidth: 800,
     minHeight: 600,
-    title: 'AI Billables Tracker',
+    title: 'AutoBiller',
     backgroundColor: '#FFFFFF',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -43,10 +43,10 @@ function createTray(): void {
   const icon = nativeImage.createEmpty()
 
   tray = new Tray(icon)
-  tray.setToolTip('AI Billables Tracker')
+  tray.setToolTip('AutoBiller')
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open AI Billables Tracker', click: () => { mainWindow?.show(); mainWindow?.focus() } },
+      { label: 'Open AutoBiller', click: () => { mainWindow?.show(); mainWindow?.focus() } },
       { type: 'separator' },
       { label: 'Quit', click: () => { app.quit() } }
     ])

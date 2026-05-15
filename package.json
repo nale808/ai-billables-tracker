@@ -1,5 +1,5 @@
 {
-  "name": "ai-billables-tracker",
+  "name": "autobiller",
   "version": "0.1.0",
   "description": "AI-powered attorney billing tracker",
   "main": "out/main/index.js",
