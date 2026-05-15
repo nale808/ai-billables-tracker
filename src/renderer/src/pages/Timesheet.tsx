@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Search, Plus, CheckCheck, Trash2, Download,
-  ChevronDown, SlidersHorizontal, AlertTriangle,
+  ChevronDown, SlidersHorizontal,
   CirclePlay, CircleStop, Calendar
 } from 'lucide-react'
 import { useStore } from '../store'
@@ -22,7 +22,7 @@ export function Timesheet() {
   } = useStore()
 
   const [currentWindow, setCurrentWindow] = useState<string | null>(null)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [currentMatterId, setCurrentMatterId] = useState<string | null>(null)
   const [showSortMenu, setShowSortMenu] = useState(false)
   const [showFilterMenu, setShowFilterMenu] = useState(false)
   const [showExportMenu, setShowExportMenu] = useState(false)
@@ -51,13 +51,14 @@ export function Timesheet() {
     loadEntries()
   }, [])
 
-  // Poll tracking status for current window display
+  // Poll tracking status for current window + matter
   useEffect(() => {
-    if (!isTracking) { setCurrentWindow(null); return }
+    if (!isTracking) { setCurrentWindow(null); setCurrentMatterId(null); return }
     const poll = async () => {
       try {
-        const status = await ipc<{ active: boolean; currentWindow: string | null }>('tracking:status')
-        setCurrentWindow(status.currentWindow)
+        const status = await ipc<{ active: boolean; currentWindow: string | null; currentMatterId: string | null }>('tracking:status')
+        setCurrentWindow(status.currentWindow ?? null)
+        setCurrentMatterId(status.currentMatterId ?? null)
       } catch { /* ignore */ }
     }
     poll()
@@ -83,7 +84,6 @@ export function Timesheet() {
 
   async function handleDeleteSelected() {
     await deleteEntries(selectedArr)
-    setShowDeleteConfirm(false)
   }
 
   const sortLabels: Record<string, string> = {
@@ -102,29 +102,29 @@ export function Timesheet() {
           <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-2">
             {formatHours(hours)} hrs tracked
             {unapproved > 0 && <span className="text-amber-500">· {unapproved} draft{unapproved !== 1 ? 's' : ''}</span>}
-            {isTracking && (
-              <span className="flex items-center gap-1 text-sage-600 max-w-xs">
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sage-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-sage-500" />
-                </span>
-                Tracking
-                {currentWindow && (
-                  <span className="text-gray-400 truncate" title={currentWindow}>· {currentWindow}</span>
-                )}
-              </span>
+            {isTracking && currentWindow && (
+              <span className="text-gray-400 truncate max-w-[260px]" title={currentWindow}>{currentWindow}</span>
             )}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {/* Start / Stop tracking */}
+          {/* LIVE badge + Stop, or Start */}
           {isTracking ? (
-            <button
-              onClick={stopTracking}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-[6px] bg-red-600 text-white hover:bg-red-700 transition-colors cursor-pointer shadow-sm"
-            >
-              <CircleStop size={13} /> Stop Tracking
-            </button>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-red-500 text-white text-xs font-bold tracking-wider shadow-sm select-none">
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                </span>
+                LIVE
+              </span>
+              <button
+                onClick={stopTracking}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-[6px] bg-red-600 text-white hover:bg-red-700 transition-colors cursor-pointer shadow-sm"
+              >
+                <CircleStop size={13} /> Stop Tracking
+              </button>
+            </div>
           ) : (
             <button
               onClick={startTracking}
@@ -272,7 +272,7 @@ export function Timesheet() {
           <Button size="sm" variant="secondary" onClick={() => exportCsv(selectedArr)}>
             <Download size={12} /> Export CSV
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setShowDeleteConfirm(true)}>
+          <Button size="sm" variant="danger" onClick={handleDeleteSelected}>
             <Trash2 size={12} /> Delete
           </Button>
           <button onClick={clearSelection} className="ml-auto text-xs text-sage-600 hover:text-sage-800 cursor-pointer">
@@ -281,17 +281,7 @@ export function Timesheet() {
         </div>
       )}
 
-      {/* Delete confirmation */}
-      {showDeleteConfirm && (
-        <div className="px-6 py-3 bg-red-50 border-b border-red-200 flex items-center gap-3 shrink-0">
-          <AlertTriangle size={14} className="text-red-500 shrink-0" />
-          <span className="text-xs text-red-700 flex-1">
-            Delete {selectedArr.length} {selectedArr.length === 1 ? 'entry' : 'entries'}? This cannot be undone.
-          </span>
-          <Button size="sm" variant="danger" onClick={handleDeleteSelected}>Delete</Button>
-          <Button size="sm" variant="ghost" onClick={() => setShowDeleteConfirm(false)}>Cancel</Button>
-        </div>
-      )}
+
 
       {/* Entry list */}
       <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-4">
@@ -345,6 +335,12 @@ export function Timesheet() {
               matters={matters}
               isSelected={selectedIds.has(entry.id)}
               onToggleSelect={() => toggleSelect(entry.id)}
+              isActiveLive={
+                isTracking &&
+                entry.source === 'live' &&
+                (entry.matterId ?? null) === (currentMatterId ?? null)
+              }
+              currentWindowLabel={currentWindow ?? undefined}
             />
           ))}
         </div>

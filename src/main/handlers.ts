@@ -1,10 +1,31 @@
-import { ipcMain, dialog, app } from 'electron'
+import { ipcMain, dialog, app, safeStorage } from 'electron'
 import { getDb, generateId, today } from './db'
 import type { Client, Matter, TimeEntry, AppSettings } from '../shared/types'
 import fs from 'fs'
 import path from 'path'
 import { tracker } from './tracker'
 import { callLLM, buildDescriptionPrompt } from './llm'
+
+// ─── API key encryption (Windows DPAPI via safeStorage) ──────────────────────
+
+function encryptApiKey(key: string): string {
+  if (!key) return key
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return 'enc:' + safeStorage.encryptString(key).toString('base64')
+    }
+  } catch { /* fall through */ }
+  return key
+}
+
+function decryptApiKey(stored: string): string {
+  if (!stored || !stored.startsWith('enc:')) return stored
+  try {
+    return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'))
+  } catch {
+    return ''
+  }
+}
 
 // ─── Clients ──────────────────────────────────────────────────────────────────
 
@@ -30,7 +51,7 @@ ipcMain.handle('matters:list', (_e, { clientId }: { clientId?: string } = {}) =>
   const db = getDb()
   const sql = `
     SELECT m.id, m.client_id as clientId, c.name as clientName,
-           m.name, m.number, m.rate, m.status, m.created_at as createdAt
+           m.name, m.number, m.rate, m.status, m.confidential, m.created_at as createdAt
     FROM matters m
     JOIN clients c ON c.id = m.client_id
     ${clientId ? 'WHERE m.client_id = ?' : ''}
@@ -47,14 +68,14 @@ ipcMain.handle('matters:create', (_e, { clientId, name, number, rate }: { client
   db.prepare('INSERT INTO matters (id, client_id, name, number, rate) VALUES (?, ?, ?, ?, ?)').run(id, clientId, name.trim(), number ?? null, rate ?? null)
   return db.prepare(`
     SELECT m.id, m.client_id as clientId, c.name as clientName,
-           m.name, m.number, m.rate, m.status, m.created_at as createdAt
+           m.name, m.number, m.rate, m.status, m.confidential, m.created_at as createdAt
     FROM matters m JOIN clients c ON c.id = m.client_id WHERE m.id = ?
   `).get(id) as Matter
 })
 
-ipcMain.handle('matters:update', (_e, { id, ...fields }: { id: string; name?: string; number?: string; rate?: number; status?: string }) => {
+ipcMain.handle('matters:update', (_e, { id, ...fields }: { id: string; name?: string; number?: string; rate?: number; status?: string; confidential?: boolean }) => {
   const db = getDb()
-  const allowed: Record<string, string> = { name: 'name', number: 'number', rate: 'rate', status: 'status' }
+  const allowed: Record<string, string> = { name: 'name', number: 'number', rate: 'rate', status: 'status', confidential: 'confidential' }
   const sets: string[] = []
   const vals: unknown[] = []
   for (const [k, col] of Object.entries(allowed)) {
@@ -66,7 +87,7 @@ ipcMain.handle('matters:update', (_e, { id, ...fields }: { id: string; name?: st
   if (sets.length) db.prepare(`UPDATE matters SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id)
   return db.prepare(`
     SELECT m.id, m.client_id as clientId, c.name as clientName,
-           m.name, m.number, m.rate, m.status, m.created_at as createdAt
+           m.name, m.number, m.rate, m.status, m.confidential, m.created_at as createdAt
     FROM matters m JOIN clients c ON c.id = m.client_id WHERE m.id = ?
   `).get(id) as Matter
 })
@@ -241,6 +262,13 @@ ipcMain.handle('entries:export-csv', async (_e, { ids, date, dateFrom, dateTo }:
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
+function decryptLlmConfig(raw: Record<string, unknown>): void {
+  if (raw.llm && typeof raw.llm === 'object') {
+    const llm = raw.llm as Record<string, unknown>
+    if (typeof llm.apiKey === 'string') llm.apiKey = decryptApiKey(llm.apiKey)
+  }
+}
+
 ipcMain.handle('settings:get', () => {
   const db = getDb()
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[]
@@ -248,13 +276,21 @@ ipcMain.handle('settings:get', () => {
   for (const r of rows) {
     try { out[r.key] = JSON.parse(r.value) } catch { out[r.key] = r.value }
   }
+  decryptLlmConfig(out)
   return out
 })
 
 ipcMain.handle('settings:set', (_e, settings: Record<string, unknown>) => {
   const db = getDb()
+  // Encrypt the API key before persisting
+  const toSave = { ...settings }
+  if (toSave.llm && typeof toSave.llm === 'object') {
+    const llm = { ...(toSave.llm as Record<string, unknown>) }
+    if (typeof llm.apiKey === 'string') llm.apiKey = encryptApiKey(llm.apiKey)
+    toSave.llm = llm
+  }
   const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-  for (const [k, v] of Object.entries(settings)) {
+  for (const [k, v] of Object.entries(toSave)) {
     stmt.run(k, JSON.stringify(v))
   }
 })
@@ -283,6 +319,7 @@ export function loadSettingsFromDb(): AppSettings {
     minActivityDurationSeconds: 60
   }
 
+  decryptLlmConfig(raw)
   return { ...defaults, ...(raw as Partial<AppSettings>), llm: { ...defaults.llm, ...((raw.llm as object) ?? {}) } }
 }
 
@@ -298,7 +335,7 @@ ipcMain.handle('tracking:stop', async () => {
 
 ipcMain.handle('tracking:status', () => {
   const status = tracker.getStatus()
-  return { active: status.active, currentWindow: status.currentWindow }
+  return { active: status.active, currentWindow: status.currentWindow, currentMatterId: status.currentMatterId }
 })
 
 ipcMain.handle('tracking:screenshot-now', async () => {

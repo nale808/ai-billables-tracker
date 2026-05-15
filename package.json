@@ -10,7 +10,7 @@
     "dev:renderer": "vite serve src/renderer --config vite.renderer.config.ts --port 5173",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "package": "electron-vite build && electron-builder --win --dir"
+    "package": "electron-vite build && electron-builder --win"
   },
   "build": {
     "appId": "com.autobiller.app",
@@ -26,7 +26,14 @@
       "package.json"
     ],
     "win": {
-      "target": "dir"
+      "target": ["nsis", "dir"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AutoBiller"
     }
   },
   "devDependencies": {

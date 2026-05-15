@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react'
-import { CheckCircle, XCircle, Loader } from 'lucide-react'
+import { CheckCircle, XCircle, Loader, X, AlertTriangle, ShieldCheck } from 'lucide-react'
 import { Button } from '../components/Button'
 import { ipc } from '../lib/utils'
 import type { AppSettings, LLMProviderType } from '../../../shared/types'
 
+const DEFAULT_IGNORED_PROCESSES = [
+  'electron.exe', 'explorer.exe', 'LockApp.exe', 'ShellHost.exe',
+  'SearchHost.exe', 'StartMenuExperienceHost.exe', 'ApplicationFrameHost.exe',
+  'SystemSettings.exe', 'TextInputHost.exe', 'RuntimeBroker.exe'
+]
+
 const DEFAULT_SETTINGS: AppSettings = {
   llm: { provider: 'openai', apiKey: '', model: 'gpt-4o', baseUrl: '' },
   roundingIncrement: 6,
+  roundUpToTenth: true,
   defaultRate: 350,
   watchedFolders: [],
   autoStart: false,
@@ -15,7 +22,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   captureScreenshots: true,
   screenshotIntervalMinutes: 5,
   windowPollIntervalSeconds: 10,
-  minActivityDurationSeconds: 60
+  minActivityDurationSeconds: 60,
+  ignoredProcesses: DEFAULT_IGNORED_PROCESSES
 }
 
 const PROVIDER_MODELS: Record<LLMProviderType, string[]> = {
@@ -43,12 +51,42 @@ export function Settings() {
   const [saved, setSaved] = useState(false)
   const [testStatus, setTestStatus] = useState<TestStatus>('idle')
   const [testError, setTestError] = useState('')
+  const [newProcess, setNewProcess] = useState('')
+  const [ollamaModels, setOllamaModels] = useState<string[]>([])
+  const [ollamaFetching, setOllamaFetching] = useState(false)
 
   useEffect(() => {
     ipc<Record<string, unknown>>('settings:get').then(raw => {
       if (raw.llm) setSettings(s => ({ ...s, ...(raw as Partial<AppSettings>), llm: { ...s.llm, ...(raw.llm as object) } }))
     })
   }, [])
+
+  // Auto-fetch Ollama models on load if Ollama is the active provider
+  useEffect(() => {
+    if (settings.llm.provider === 'ollama') fetchOllamaModels(settings.llm.baseUrl, settings.llm.apiKey)
+  }, [settings.llm.provider]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function fetchOllamaModels(baseUrl?: string, apiKey?: string) {
+    setOllamaFetching(true)
+    try {
+      const base = (baseUrl || 'http://localhost:11434').replace(/\/$/, '')
+      const headers: Record<string, string> = {}
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
+      const res = await fetch(`${base}/api/tags`, { headers })
+      if (!res.ok) throw new Error(`Status ${res.status}`)
+      const data = await res.json() as { models?: Array<{ name: string }> }
+      const names = (data.models ?? []).map(m => m.name).filter(Boolean).sort()
+      setOllamaModels(names)
+      // Pre-select first model if current selection isn't in the list
+      if (names.length > 0 && !names.includes(settings.llm.model)) {
+        setLlm({ model: names[0] })
+      }
+    } catch {
+      setOllamaModels([])
+    } finally {
+      setOllamaFetching(false)
+    }
+  }
 
   function setLlm(patch: Partial<AppSettings['llm']>) {
     setSettings(s => ({ ...s, llm: { ...s.llm, ...patch } }))
@@ -94,7 +132,9 @@ export function Settings() {
 
   const needsApiKey = ['openai', 'anthropic', 'google', 'openrouter', 'custom', 'ollama'].includes(settings.llm.provider)
   const needsBaseUrl = ['ollama', 'custom'].includes(settings.llm.provider)
-  const models = PROVIDER_MODELS[settings.llm.provider]
+  const isOllama = settings.llm.provider === 'ollama'
+  // For Ollama, use live-fetched models; for others use the static list
+  const models = isOllama ? ollamaModels : PROVIDER_MODELS[settings.llm.provider]
 
   return (
     <div className="flex flex-col h-full">
@@ -102,7 +142,7 @@ export function Settings() {
         <h2 className="text-base font-semibold text-gray-900">Settings</h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-6 space-y-8 max-w-xl">
+      <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-6 space-y-8">
 
         {/* AI Model */}
         <section>
@@ -121,6 +161,21 @@ export function Settings() {
               </select>
             </div>
 
+            {/* Privacy notice */}
+            {settings.llm.provider === 'ollama' ? (
+              <div className="flex items-start gap-2 rounded bg-sage-50 border border-sage-200 px-3 py-2.5 text-xs text-sage-700">
+                <ShieldCheck size={13} className="shrink-0 mt-0.5" />
+                <span><strong>Maximum privacy.</strong> Ollama runs locally — no data ever leaves your machine. Recommended for privileged matters.</span>
+              </div>
+            ) : (
+              <div className="flex items-start gap-2 rounded bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-amber-800">
+                <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+                <span>
+                  <strong>Data leaves your machine.</strong> Window titles and screenshot content are sent to {PROVIDER_LABELS[settings.llm.provider]} for AI analysis. Review your provider's data retention policy before using with privileged matters. Mark sensitive matters as <strong>Confidential</strong> in Clients &amp; Matters to suppress AI for those files.
+                </span>
+              </div>
+            )}
+
             {needsBaseUrl && (
               <div>
                 <label className="text-xs text-gray-500 block mb-1">
@@ -129,6 +184,7 @@ export function Settings() {
                 <input
                   value={settings.llm.baseUrl ?? ''}
                   onChange={e => setLlm({ baseUrl: e.target.value })}
+                  onBlur={e => { if (isOllama) fetchOllamaModels(e.target.value, settings.llm.apiKey) }}
                   placeholder={settings.llm.provider === 'ollama' ? 'http://localhost:11434' : 'https://…'}
                   className="w-full text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
                 />
@@ -144,6 +200,7 @@ export function Settings() {
                   type="password"
                   value={settings.llm.apiKey ?? ''}
                   onChange={e => setLlm({ apiKey: e.target.value })}
+                  onBlur={e => { if (isOllama) fetchOllamaModels(settings.llm.baseUrl, e.target.value) }}
                   placeholder="sk-…"
                   className="w-full text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400 font-mono"
                 />
@@ -151,8 +208,22 @@ export function Settings() {
             )}
 
             <div>
-              <label className="text-xs text-gray-500 block mb-1">Model</label>
-              {models.length > 0 ? (
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-gray-500">Model</label>
+                {isOllama && (
+                  <button
+                    onClick={() => fetchOllamaModels(settings.llm.baseUrl, settings.llm.apiKey)}
+                    disabled={ollamaFetching}
+                    className="flex items-center gap-1 text-[11px] text-sage-600 hover:text-sage-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Loader size={10} className={ollamaFetching ? 'animate-spin' : ''} />
+                    {ollamaFetching ? 'Loading…' : 'Refresh models'}
+                  </button>
+                )}
+              </div>
+              {isOllama && ollamaFetching ? (
+                <div className="w-full text-sm border border-gray-200 rounded px-3 py-1.5 text-gray-400">Loading models…</div>
+              ) : models.length > 0 ? (
                 <select
                   value={settings.llm.model}
                   onChange={e => setLlm({ model: e.target.value })}
@@ -164,9 +235,12 @@ export function Settings() {
                 <input
                   value={settings.llm.model}
                   onChange={e => setLlm({ model: e.target.value })}
-                  placeholder="model name…"
+                  placeholder={isOllama ? 'Enter model name or click Refresh models' : 'model name…'}
                   className="w-full text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
                 />
+              )}
+              {isOllama && !ollamaFetching && models.length === 0 && (
+                <p className="text-xs text-gray-400 mt-1">Could not reach Ollama. Check the URL above and click Refresh models.</p>
               )}
             </div>
 
@@ -197,6 +271,19 @@ export function Settings() {
                 <option value={10}>10 minutes (1/6 hr)</option>
                 <option value={15}>15 minutes (0.25 hr)</option>
               </select>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.roundUpToTenth ?? true}
+                  onChange={e => setSettings(s => ({ ...s, roundUpToTenth: e.target.checked }))}
+                  className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
+                />
+                <span className="text-sm text-gray-700">Always round up to nearest 0.1 hr</span>
+              </label>
+              <p className="text-xs text-gray-400 mt-0.5 ml-5">If checked, any partial 6-minute block counts as a full 0.1 hr — you never lose a minute of billed time.</p>
             </div>
 
             <div>
@@ -294,6 +381,52 @@ export function Settings() {
                 <span className="text-xs text-gray-500">seconds in a window</span>
               </div>
               <p className="text-xs text-gray-400 mt-1">Ignores quick window switches. Set to 60s to skip anything you were in for less than a minute.</p>
+            </div>
+
+            {/* Ignored processes */}
+            <div>
+              <label className="text-xs text-gray-500 block mb-1">Ignored apps</label>
+              <p className="text-xs text-gray-400 mb-2">Time spent in these apps is never recorded. Add the exact process name (e.g. <span className="font-mono">slack.exe</span>).</p>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {(settings.ignoredProcesses ?? DEFAULT_IGNORED_PROCESSES).map(proc => (
+                  <span key={proc} className="flex items-center gap-1 text-xs bg-gray-100 text-gray-600 rounded px-2 py-0.5 font-mono">
+                    {proc}
+                    <button
+                      onClick={() => setSettings(s => ({ ...s, ignoredProcesses: (s.ignoredProcesses ?? DEFAULT_IGNORED_PROCESSES).filter(p => p !== proc) }))}
+                      className="text-gray-400 hover:text-red-500 ml-0.5"
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={newProcess}
+                  onChange={e => setNewProcess(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && newProcess.trim()) {
+                      const proc = newProcess.trim().toLowerCase()
+                      setSettings(s => ({
+                        ...s,
+                        ignoredProcesses: [...new Set([...(s.ignoredProcesses ?? DEFAULT_IGNORED_PROCESSES), proc])]
+                      }))
+                      setNewProcess('')
+                    }
+                  }}
+                  placeholder="notepad.exe"
+                  className="flex-1 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400 font-mono"
+                />
+                <Button variant="secondary" size="sm" onClick={() => {
+                  const proc = newProcess.trim().toLowerCase()
+                  if (!proc) return
+                  setSettings(s => ({
+                    ...s,
+                    ignoredProcesses: [...new Set([...(s.ignoredProcesses ?? DEFAULT_IGNORED_PROCESSES), proc])]
+                  }))
+                  setNewProcess('')
+                }}>Add</Button>
+              </div>
             </div>
 
             <Button variant="secondary" size="sm" onClick={async () => {

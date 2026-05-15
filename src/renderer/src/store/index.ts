@@ -211,6 +211,40 @@ export const useStore = create<AppState>((set, get) => ({
   }
 }))
 
+// ─── Live polling while tracking ─────────────────────────────────────────────
+// Refreshes the entry list every 15 seconds while tracking is active so that
+// live time entries (created by the main-process live flush) appear in the UI.
+
+let liveRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+function startLiveRefresh() {
+  if (liveRefreshTimer) return
+  liveRefreshTimer = setInterval(() => {
+    useStore.getState().loadEntries()
+  }, 5_000)
+}
+
+function stopLiveRefresh() {
+  if (liveRefreshTimer) { clearInterval(liveRefreshTimer); liveRefreshTimer = null }
+}
+
+// Patch startTracking / stopTracking to manage the refresh interval
+const _origStart = useStore.getState().startTracking
+const _origStop  = useStore.getState().stopTracking
+
+useStore.setState({
+  startTracking: async () => {
+    await _origStart()
+    startLiveRefresh()
+  },
+  stopTracking: async () => {
+    stopLiveRefresh()
+    await _origStop()
+    // Reload entries after flush so auto entries replace the live ones
+    await useStore.getState().loadEntries()
+  }
+})
+
 // Expose store for dev preview data injection
 if (import.meta.env.DEV) {
   ;(window as Window & { __store__?: typeof useStore }).__store__ = useStore

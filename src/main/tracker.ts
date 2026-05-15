@@ -5,11 +5,11 @@ import { getDb, generateId, today } from './db'
 import { callVisionLLM, modelSupportsVision } from './llm'
 import type { AppSettings } from '../shared/types'
 
-const IGNORED_PROCESSES = new Set([
+const DEFAULT_IGNORED_PROCESSES = [
   'electron.exe', 'explorer.exe', 'LockApp.exe', 'ShellHost.exe',
   'SearchHost.exe', 'StartMenuExperienceHost.exe', 'ApplicationFrameHost.exe',
   'SystemSettings.exe', 'TextInputHost.exe', 'RuntimeBroker.exe'
-])
+]
 
 // Map process names to activity types
 function processToType(name: string): 'document' | 'email' | 'browser' | 'app' {
@@ -18,6 +18,31 @@ function processToType(name: string): 'document' | 'email' | 'browser' | 'app' {
   if (n === 'outlook.exe') return 'email'
   if (['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe'].includes(n)) return 'browser'
   return 'app'
+}
+
+// Friendly display name for a process
+function friendlyProcessName(name: string): string {
+  const map: Record<string, string> = {
+    'winword.exe': 'Word',
+    'excel.exe': 'Excel',
+    'powerpnt.exe': 'PowerPoint',
+    'acrord32.exe': 'Acrobat Reader',
+    'acrobat.exe': 'Acrobat',
+    'foxitreader.exe': 'Foxit Reader',
+    'outlook.exe': 'Outlook',
+    'chrome.exe': 'Chrome',
+    'msedge.exe': 'Edge',
+    'firefox.exe': 'Firefox',
+    'brave.exe': 'Brave',
+    'claude.exe': 'Claude',
+    'teams.exe': 'Teams',
+    'slack.exe': 'Slack',
+    'zoom.exe': 'Zoom',
+    'code.exe': 'VS Code',
+    'notepad.exe': 'Notepad',
+    'notepad++.exe': 'Notepad++',
+  }
+  return map[name.toLowerCase()] ?? name.replace(/\.exe$/i, '')
 }
 
 interface WindowState {
@@ -32,20 +57,32 @@ interface ScreenshotResult {
   context: string
 }
 
+const LIVE_FLUSH_INTERVAL_MS = 6 * 60 * 1000   // 6 min = 0.1 hr
+
 export class Tracker {
   private windowPollTimer: ReturnType<typeof setInterval> | null = null
   private screenshotTimer: ReturnType<typeof setInterval> | null = null
+  private liveFlushTimer: ReturnType<typeof setInterval> | null = null
   private currentSession: string = ''
   private currentWindow: WindowState | null = null
   private settings: AppSettings | null = null
   private lastError: string | null = null
   private screenshotCountdown: number = 0
+  // Maps (matterId | '__none__') → time_entry DB id for live entries
+  private liveEntryIds = new Map<string, number>()
 
   start(settings: AppSettings): void {
     this.settings = settings
     this.currentSession = generateId()
     this.currentWindow = null
     this.lastError = null
+    this.liveEntryIds = new Map()
+
+    // Delete any draft live entries left over from a previous session today
+    // so stale "Tracking in progress…" entries never survive a restart
+    try {
+      getDb().prepare(`DELETE FROM time_entries WHERE source = 'live' AND status = 'draft' AND date = ?`).run(today())
+    } catch { /* db may not be ready in tests */ }
 
     this.cleanOldScreenshots()
 
@@ -64,12 +101,20 @@ export class Tracker {
       }), intervalMs)
     }
 
+    // Live entry flush — runs immediately then every 6 min
+    this.liveFlushTimer = setInterval(() => this.liveFlush().catch(e => {
+      this.lastError = String(e)
+    }), LIVE_FLUSH_INTERVAL_MS)
+    // First flush after a short delay so the first window is captured
+    setTimeout(() => this.liveFlush().catch(() => { /* ignore */ }), 5000)
+
     console.log('[tracker] Started session', this.currentSession)
   }
 
   stop(): void {
     if (this.windowPollTimer) { clearInterval(this.windowPollTimer); this.windowPollTimer = null }
     if (this.screenshotTimer) { clearInterval(this.screenshotTimer); this.screenshotTimer = null }
+    if (this.liveFlushTimer) { clearInterval(this.liveFlushTimer); this.liveFlushTimer = null }
 
     // Flush the current window before stopping
     if (this.currentWindow) {
@@ -77,15 +122,20 @@ export class Tracker {
       this.currentWindow = null
     }
 
+    this.liveEntryIds = new Map()
     console.log('[tracker] Stopped session', this.currentSession)
   }
 
-  getStatus(): { active: boolean; currentWindow: string | null; lastError: string | null } {
+  getStatus(): { active: boolean; currentWindow: string | null; currentMatterId: string | null; lastError: string | null } {
+    const matched = this.currentWindow
+      ? this.matchMatterSignals(this.currentWindow.windowTitle + ' ' + (this.currentWindow.url ?? ''))
+      : null
     return {
-      active: this.windowPollTimer !== null || this.screenshotTimer !== null,
+      active: this.windowPollTimer !== null || this.screenshotTimer !== null || this.liveFlushTimer !== null,
       currentWindow: this.currentWindow
-        ? `${this.currentWindow.processName} — ${this.currentWindow.windowTitle}`
+        ? Tracker.formatWindowLabel(this.currentWindow.processName, this.currentWindow.windowTitle)
         : null,
+      currentMatterId: matched?.matterId ?? null,
       lastError: this.lastError
     }
   }
@@ -104,10 +154,23 @@ export class Tracker {
     if (!win) return
 
     const processName = win.owner.name
-    if (IGNORED_PROCESSES.has(processName)) return
-
     const windowTitle = win.title || processName
     const url = win.url
+
+    // Switching to an ignored process (e.g. AutoBiller itself, Explorer):
+    // still flush the previous window so its time is counted, but don't start
+    // tracking the ignored window.
+    const ignoredSet = new Set(
+      (this.settings?.ignoredProcesses ?? DEFAULT_IGNORED_PROCESSES).map(p => p.toLowerCase())
+    )
+    if (ignoredSet.has(processName.toLowerCase())) {
+      if (this.currentWindow) {
+        this.writeActivity(this.currentWindow, new Date())
+        this.currentWindow = null
+        this.liveFlush().catch(e => { this.lastError = String(e) })
+      }
+      return
+    }
 
     const isSame = this.currentWindow &&
       this.currentWindow.processName === processName &&
@@ -126,6 +189,9 @@ export class Tracker {
         INSERT INTO window_observations (process_name, window_title, url, observed_at, session_id)
         VALUES (?, ?, ?, ?, ?)
       `).run(processName, windowTitle, url ?? null, new Date().toISOString(), this.currentSession)
+
+      // Immediately update live entries so the timesheet reflects the switch
+      this.liveFlush().catch(e => { this.lastError = String(e) })
     }
   }
 
@@ -137,6 +203,7 @@ export class Tracker {
     const db = getDb()
     const type = processToType(win.processName)
     const matterId = this.matchMatterSignals(win.windowTitle + ' ' + (win.url ?? ''))
+    const friendlyTitle = Tracker.formatWindowLabel(win.processName, win.windowTitle)
     const metadata = JSON.stringify({
       processName: win.processName,
       windowTitle: win.windowTitle,
@@ -149,7 +216,7 @@ export class Tracker {
     `).run(
       type,
       'window-tracker',
-      win.windowTitle,
+      friendlyTitle,
       metadata,
       win.startedAt.toISOString(),
       endedAt.toISOString(),
@@ -157,6 +224,13 @@ export class Tracker {
       matterId?.matterId ?? null,
       matterId?.confidence ?? null
     )
+  }
+
+  private isMatterConfidential(matterId: string | null): boolean {
+    if (!matterId) return false
+    const db = getDb()
+    const row = db.prepare('SELECT confidential FROM matters WHERE id = ?').get(matterId) as { confidential: number } | undefined
+    return (row?.confidential ?? 0) === 1
   }
 
   private matchMatterSignals(text: string): { matterId: string; confidence: number } | null {
@@ -215,6 +289,15 @@ export class Tracker {
     fs.writeFileSync(screenshotPath, screenshotBuf)
 
     const db = getDb()
+
+    // Skip AI analysis if the current window is matched to a confidential matter
+    const currentMatterId = this.currentWindow
+      ? this.matchMatterSignals(this.currentWindow.windowTitle + ' ' + (this.currentWindow.url ?? ''))?.matterId ?? null
+      : null
+    if (this.isMatterConfidential(currentMatterId)) {
+      console.log('[tracker] Screenshot suppressed — confidential matter')
+      return
+    }
 
     // Check if vision is supported
     if (!modelSupportsVision(settings.llm)) {
@@ -290,16 +373,186 @@ Output JSON only, no markdown: {"title": string, "context": string}`
     }
   }
 
+  /** Formats a process + window title into a friendly single string */
+  private static formatWindowLabel(processName: string, windowTitle: string): string {
+    const appLabel = friendlyProcessName(processName)
+    const titleClean = windowTitle?.trim()
+    // Avoid "Chrome · Chrome" when title matches the friendly app name
+    if (!titleClean || titleClean === processName || titleClean === appLabel) return appLabel
+    return `${appLabel} · ${titleClean}`
+  }
+
+  /**
+   * Builds a description for a live entry.
+   * matterId: the legal matter (or null for unassigned)
+   * processName: when non-null, restrict to this specific app (unassigned entries are per-app)
+   * date: today's date string
+   */
+  private buildLiveDescription(matterId: string | null, processName: string | null, date: string): string {
+    const db = getDb()
+    const seen = new Set<string>()
+    const titles: string[] = []
+
+    const addTitle = (t: string) => {
+      const clean = t?.trim()
+      if (clean && !seen.has(clean) && titles.length < 3) { seen.add(clean); titles.push(clean) }
+    }
+
+    // 1. Current open window — highest priority
+    if (this.currentWindow) {
+      const matched = this.matchMatterSignals(
+        this.currentWindow.windowTitle + ' ' + (this.currentWindow.url ?? '')
+      )
+      const windowMatter = matched?.matterId ?? null
+      const windowProcess = this.currentWindow.processName
+      const matchesMatter = windowMatter === matterId
+      // For unassigned entries, also require the process to match
+      const matchesProcess = matterId !== null || processName === null || windowProcess === processName
+      if (matchesMatter && matchesProcess) {
+        addTitle(Tracker.formatWindowLabel(windowProcess, this.currentWindow.windowTitle))
+      }
+    }
+
+    // 2. Persisted pending activities — filter by process when unassigned
+    const actRows = matterId !== null
+      ? db.prepare(`
+          SELECT title FROM activities
+          WHERE date(started_at) = ? AND status = 'pending' AND matter_id IS ?
+          ORDER BY started_at DESC LIMIT 5
+        `).all(date, matterId) as Array<{ title: string }>
+      : db.prepare(`
+          SELECT title FROM activities
+          WHERE date(started_at) = ? AND status = 'pending' AND matter_id IS NULL
+            AND json_extract(metadata, '$.processName') = ?
+          ORDER BY started_at DESC LIMIT 5
+        `).all(date, processName) as Array<{ title: string }>
+
+    for (const { title } of actRows) addTitle(title)
+
+    // 3. Fall back to recent window_observations for this process
+    if (titles.length === 0) {
+      const obsRows = processName
+        ? db.prepare(`
+            SELECT process_name, window_title FROM window_observations
+            WHERE session_id = ? AND process_name = ? ORDER BY observed_at DESC LIMIT 5
+          `).all(this.currentSession, processName) as Array<{ process_name: string; window_title: string }>
+        : db.prepare(`
+            SELECT process_name, window_title FROM window_observations
+            WHERE session_id = ? ORDER BY observed_at DESC LIMIT 5
+          `).all(this.currentSession) as Array<{ process_name: string; window_title: string }>
+      for (const obs of obsRows) {
+        addTitle(Tracker.formatWindowLabel(obs.process_name, obs.window_title))
+      }
+    }
+
+    return titles.slice(0, 2).join(' · ') || 'Working…'
+  }
+
+  /** Called every 6 min while tracking — creates/updates lightweight "live" time entries */
+  private async liveFlush(): Promise<void> {
+    const settings = this.settings
+    if (!settings) return
+    const db = getDb()
+    const date = today()
+    const minDuration = settings.minActivityDurationSeconds ?? 60
+
+    // Group by (matter_id, process_name).
+    // Assigned matters: process_name is NULL (all apps for that matter merge into one entry).
+    // Unassigned:       process_name is set   (each app gets its own entry).
+    const rows = db.prepare(`
+      SELECT
+        matter_id,
+        CASE WHEN matter_id IS NULL THEN json_extract(metadata, '$.processName') ELSE NULL END AS process_name,
+        SUM(duration_seconds) AS total_seconds
+      FROM activities
+      WHERE date(started_at) = ? AND status = 'pending'
+      GROUP BY matter_id,
+               CASE WHEN matter_id IS NULL THEN json_extract(metadata, '$.processName') ELSE NULL END
+    `).all(date) as Array<{ matter_id: string | null; process_name: string | null; total_seconds: number }>
+
+    // Map: compound key → { matterId, processName, seconds }
+    const groups = new Map<string, { matterId: string | null; processName: string | null; seconds: number }>()
+    for (const row of rows) {
+      const key = `${row.matter_id ?? 'null'}::${row.process_name ?? ''}`
+      groups.set(key, { matterId: row.matter_id, processName: row.process_name, seconds: row.total_seconds })
+    }
+
+    // Add elapsed time for the currently-open window
+    if (this.currentWindow) {
+      const elapsedSeconds = Math.round((Date.now() - this.currentWindow.startedAt.getTime()) / 1000)
+      if (elapsedSeconds >= minDuration) {
+        const matched = this.matchMatterSignals(
+          this.currentWindow.windowTitle + ' ' + (this.currentWindow.url ?? '')
+        )
+        const matterId = matched?.matterId ?? null
+        const processName = matterId === null ? this.currentWindow.processName : null
+        const key = `${matterId ?? 'null'}::${processName ?? ''}`
+        const existing = groups.get(key)
+        if (existing) {
+          existing.seconds += elapsedSeconds
+        } else {
+          groups.set(key, { matterId, processName, seconds: elapsedSeconds })
+        }
+      }
+    }
+
+    if (groups.size === 0) return
+
+    for (const [mapKey, { matterId, processName, seconds }] of groups) {
+      const rawHours = seconds / 3600
+      let hours: number
+      if (settings.roundUpToTenth) {
+        hours = Math.ceil(rawHours * 10) / 10
+      } else {
+        const incHours = (settings.roundingIncrement ?? 6) / 60
+        hours = Math.ceil(rawHours / incHours) * incHours
+      }
+      hours = Math.max(0.1, Math.round(hours * 10) / 10)
+
+      const existingId = this.liveEntryIds.get(mapKey)
+      const isConfidential = this.isMatterConfidential(matterId)
+      const description = isConfidential
+        ? 'Confidential matter — description withheld'
+        : this.buildLiveDescription(matterId, processName, date)
+
+      if (existingId) {
+        db.prepare(`
+          UPDATE time_entries
+          SET hours = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND source = 'live'
+        `).run(hours, description, existingId)
+      } else {
+        const result = db.prepare(`
+          INSERT INTO time_entries (matter_id, date, description, hours, activity_ids, source, status)
+          VALUES (?, ?, ?, ?, '[]', 'live', 'draft')
+        `).run(matterId ?? null, date, description, hours)
+        this.liveEntryIds.set(mapKey, Number(result.lastInsertRowid))
+      }
+    }
+
+    console.log(`[tracker] Live flush: ${groups.size} group(s) updated`)
+  }
+
   async flushDayToEntries(date: string): Promise<void> {
     const db = getDb()
     const settings = this.settings
     const roundingMinutes = settings?.roundingIncrement ?? 6
     const minDuration = settings?.minActivityDurationSeconds ?? 60
 
+    // Remove any still-draft live entries — we'll replace them with proper auto entries below
+    const liveIds = [...this.liveEntryIds.values()]
+    if (liveIds.length > 0) {
+      const placeholders = liveIds.map(() => '?').join(',')
+      db.prepare(`DELETE FROM time_entries WHERE id IN (${placeholders}) AND source = 'live' AND status = 'draft'`)
+        .run(...liveIds)
+    }
+    this.liveEntryIds = new Map()
+
     // Get all pending activities for this date
     const activities = db.prepare(`
       SELECT id, type, title, metadata, started_at, ended_at, duration_seconds,
-             matter_id, classification_confidence, screenshot_analysis_id
+             matter_id, classification_confidence, screenshot_analysis_id,
+             json_extract(metadata, '$.processName') AS process_name
       FROM activities
       WHERE date(started_at) = ? AND status = 'pending' AND duration_seconds >= ?
       ORDER BY started_at ASC
@@ -314,13 +567,21 @@ Output JSON only, no markdown: {"title": string, "context": string}`
       matter_id: string | null
       classification_confidence: number | null
       screenshot_analysis_id: number | null
+      process_name: string | null
     }>
 
     if (activities.length === 0) return
 
-    // Group consecutive activities by matter within 15-min gap tolerance
+    // Group consecutive activities by (matter_id, process_name) within 15-min gap.
+    // Assigned matters: process_name is ignored (all apps for that matter merge).
+    // Unassigned:       process_name must match (each app stays separate).
     const groups: typeof activities[] = []
     let current: typeof activities = []
+
+    const groupKey = (act: (typeof activities)[0]) =>
+      act.matter_id !== null
+        ? `matter::${act.matter_id}`
+        : `none::${act.process_name ?? ''}`
 
     for (const act of activities) {
       if (current.length === 0) {
@@ -328,12 +589,13 @@ Output JSON only, no markdown: {"title": string, "context": string}`
         continue
       }
 
-      const lastEnd = new Date(current[current.length - 1].ended_at).getTime()
+      const lastAct = current[current.length - 1]
+      const lastEnd = new Date(lastAct.ended_at).getTime()
       const nextStart = new Date(act.started_at).getTime()
       const gapMinutes = (nextStart - lastEnd) / 60000
-      const sameMatter = current[current.length - 1].matter_id === act.matter_id
+      const sameGroup = groupKey(lastAct) === groupKey(act)
 
-      if (gapMinutes <= 15 && sameMatter) {
+      if (gapMinutes <= 15 && sameGroup) {
         current.push(act)
       } else {
         groups.push(current)
@@ -347,14 +609,19 @@ Output JSON only, no markdown: {"title": string, "context": string}`
       const totalSeconds = group.reduce((s, a) => s + a.duration_seconds, 0)
       const rawHours = totalSeconds / 3600
 
-      // Round up to nearest increment
-      const incrementHours = roundingMinutes / 60
-      const hours = Math.ceil(rawHours / incrementHours) * incrementHours
+      // Round up to nearest increment (or nearest 0.1 if roundUpToTenth is enabled)
+      let hours: number
+      if (settings?.roundUpToTenth) {
+        hours = Math.ceil(rawHours * 10) / 10
+      } else {
+        const incrementHours = roundingMinutes / 60
+        hours = Math.ceil(rawHours / incrementHours) * incrementHours
+      }
 
       const matterId = group[0].matter_id
       const activityIds = group.map(a => a.id)
 
-      // Build description from screenshot contexts
+      // Build description from screenshot contexts and titles (deduplicated)
       const contextParts = group
         .map(a => {
           try {
@@ -368,7 +635,10 @@ Output JSON only, no markdown: {"title": string, "context": string}`
         .filter((v, i, arr) => arr.indexOf(v) === i)
         .slice(0, 3)
 
-      const description = contextParts.join('; ')
+      const isConfidential = this.isMatterConfidential(matterId)
+      const description = isConfidential
+        ? 'Confidential matter — description withheld'
+        : contextParts.join('; ')
 
       db.prepare(`
         INSERT INTO time_entries (matter_id, date, description, hours, activity_ids, source, status)

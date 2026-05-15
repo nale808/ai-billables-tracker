@@ -126,6 +126,10 @@ function migrate(db: Database.Database): void {
     db.exec(`ALTER TABLE activities ADD COLUMN screenshot_analysis_id INTEGER REFERENCES screenshot_analyses(id)`)
     db.pragma('user_version = 2')
   }
+  if (version < 3) {
+    db.exec(`ALTER TABLE matters ADD COLUMN confidential INTEGER DEFAULT 0`)
+    db.pragma('user_version = 3')
+  }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

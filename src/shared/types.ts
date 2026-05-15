@@ -14,6 +14,7 @@ export interface Matter {
   number: string | null
   rate: number | null
   status: 'active' | 'inactive'
+  confidential: boolean
   createdAt: string
 }
 
@@ -51,7 +52,7 @@ export interface TimeEntry {
   description: string
   hours: number
   activityIds: number[]
-  source: 'auto' | 'manual'
+  source: 'auto' | 'manual' | 'live'
   status: 'draft' | 'approved' | 'exported' | 'dismissed'
   editedByUser: boolean
   splitFrom: number | null
@@ -81,7 +82,7 @@ export interface IpcChannels {
   // Matters
   'matters:list': { req: { clientId?: string }; res: Matter[] }
   'matters:create': { req: { clientId: string; name: string; number?: string; rate?: number }; res: Matter }
-  'matters:update': { req: { id: string; name?: string; number?: string; rate?: number; status?: string }; res: Matter }
+  'matters:update': { req: { id: string; name?: string; number?: string; rate?: number; status?: string; confidential?: boolean }; res: Matter }
   'matters:delete': { req: { id: string }; res: void }
 
   // Time entries
@@ -126,6 +127,8 @@ export interface AppSettings {
   screenshotIntervalMinutes: number
   windowPollIntervalSeconds: number
   minActivityDurationSeconds: number
+  roundUpToTenth: boolean           // always ceil to nearest 0.1 hr when true
+  ignoredProcesses: string[]        // process names to skip during window tracking
 }
 
 // ─── IPC channel extensions ───────────────────────────────────────────────────

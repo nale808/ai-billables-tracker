@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Plus, Trash2, ChevronDown, ChevronRight, Pencil, Check, X } from 'lucide-react'
+import { Plus, Trash2, ChevronDown, ChevronRight, Pencil, Check, X, Lock, LockOpen } from 'lucide-react'
 import { useStore } from '../store'
 import { Button } from '../components/Button'
 import { cn } from '../lib/utils'
@@ -170,6 +170,17 @@ export function Matters() {
                           </span>
                         )}
                       </div>
+
+                      {/* Confidential toggle */}
+                      <button
+                        title={m.confidential ? 'Confidential — AI suppressed. Click to remove.' : 'Mark as confidential (suppresses AI & screenshots)'}
+                        onClick={() => updateMatter(m.id, { confidential: !m.confidential })}
+                        className={cn('p-1 rounded transition-colors cursor-pointer',
+                          m.confidential
+                            ? 'text-amber-500 hover:text-amber-600'
+                            : 'text-gray-200 hover:text-gray-400 opacity-0 group-hover:opacity-100')}>
+                        {m.confidential ? <Lock size={13} /> : <LockOpen size={13} />}
+                      </button>
 
                       {/* Status toggle */}
                       <button

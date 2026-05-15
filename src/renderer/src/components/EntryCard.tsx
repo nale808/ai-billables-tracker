@@ -10,9 +10,11 @@ interface EntryCardProps {
   matters: Matter[]
   isSelected: boolean
   onToggleSelect: () => void
+  isActiveLive?: boolean
+  currentWindowLabel?: string
 }
 
-export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryCardProps) {
+export function EntryCard({ entry, matters, isSelected, onToggleSelect, isActiveLive = false, currentWindowLabel }: EntryCardProps) {
   const { updateEntry, deleteEntries, approveEntries } = useStore()
 
   const [editingDesc, setEditingDesc] = useState(false)
@@ -98,8 +100,12 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
   return (
     <div className={cn(
       'group relative flex items-start gap-3 px-4 py-3.5 border rounded-card bg-white transition-shadow',
-      isSelected ? 'border-sage-300 shadow-card bg-sage-50' : 'border-gray-200 shadow-card hover:shadow-card-hover',
-      entry.status === 'approved' && !isSelected && 'bg-sage-50/50',
+      isActiveLive
+        ? 'border-sage-400 border-l-4 bg-sage-50/60 shadow-card'
+        : isSelected
+          ? 'border-sage-300 shadow-card bg-sage-50'
+          : 'border-gray-200 shadow-card hover:shadow-card-hover',
+      entry.status === 'approved' && !isSelected && !isActiveLive && 'bg-sage-50/50',
     )}>
       {/* Checkbox */}
       <div className="pt-0.5 shrink-0">
@@ -113,6 +119,22 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
 
       {/* Main content */}
       <div className="flex-1 min-w-0">
+        {/* Active window strip — shown only on the currently recording entry */}
+        {isActiveLive && (
+          <div className="flex items-center gap-2 mb-2 px-2.5 py-1.5 -mx-2.5 rounded bg-sage-100 border border-sage-200">
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sage-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-sage-500" />
+            </span>
+            <span className="text-[11px] font-semibold text-sage-700 tracking-wide">Recording</span>
+            {currentWindowLabel && (
+              <span className="text-[11px] text-sage-600 truncate" title={currentWindowLabel}>
+                — {currentWindowLabel}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Top row: matter chip + confidence + hours + status */}
         <div className="flex items-center gap-2 mb-1.5 flex-wrap">
           {/* Matter picker */}
@@ -231,9 +253,19 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
         )}
 
         {/* Source label */}
-        <p className="mt-1 text-[11px] text-gray-400">
-          {entry.source === 'manual' ? 'Manual entry' : 'Auto-captured'}
-        </p>
+        {isActiveLive ? (
+          <span className="mt-1.5 inline-flex items-center gap-1.5">
+            <span className="relative flex h-1.5 w-1.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sage-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-sage-500" />
+            </span>
+            <span className="text-[11px] font-semibold text-sage-600 tracking-wide">Recording now</span>
+          </span>
+        ) : (
+          <p className="mt-1 text-[11px] text-gray-400">
+            {entry.source === 'manual' ? 'Manual entry' : entry.source === 'live' ? 'Live (tracking)' : 'Auto-captured'}
+          </p>
+        )}
       </div>
 
       {/* Action buttons — appear on hover */}
