@@ -27,7 +27,7 @@ export interface MatterSignal {
 
 export interface Activity {
   id: number
-  type: 'email' | 'document' | 'calendar' | 'browser' | 'manual'
+  type: 'email' | 'document' | 'calendar' | 'browser' | 'app' | 'manual'
   source: string
   title: string
   metadata: Record<string, unknown>
@@ -36,6 +36,7 @@ export interface Activity {
   durationSeconds: number | null
   matterId: string | null
   classificationConfidence: number | null
+  screenshotAnalysisId: number | null
   status: 'pending' | 'classified' | 'merged'
   createdAt: string
 }
@@ -90,6 +91,16 @@ export interface IpcChannels {
   'entries:delete': { req: { ids: number[] }; res: void }
   'entries:approve': { req: { ids: number[] }; res: void }
   'entries:export-csv': { req: { ids: number[]; date?: string }; res: string }  // returns file path
+  'entries:generate-description': { req: { entryId: number }; res: { description: string | null } }
+
+  // Activities
+  'activities:list': { req: { limit?: number }; res: Activity[] }
+
+  // Tracking
+  'tracking:status': { req: void; res: { active: boolean; currentWindow: string | null } }
+  'tracking:screenshot-now': { req: void; res: void }
+  'tracking:flush-day': { req: { date: string }; res: void }
+  'tracking:clear-screenshots': { req: void; res: void }
 }
 
 // ─── LLM provider config ─────────────────────────────────────────────────────
@@ -110,4 +121,11 @@ export interface AppSettings {
   watchedFolders: string[]
   autoStart: boolean
   dailyTargetHours: number
+  captureWindowTitle: boolean
+  captureScreenshots: boolean
+  screenshotIntervalMinutes: number
+  windowPollIntervalSeconds: number
+  minActivityDurationSeconds: number
 }
+
+// ─── IPC channel extensions ───────────────────────────────────────────────────

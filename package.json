@@ -29,11 +29,13 @@
     "vite": "^5.4.21"
   },
   "dependencies": {
+    "active-win": "^8.2.1",
     "better-sqlite3": "^12.8.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.7.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
+    "screenshot-desktop": "^1.15.4",
     "tailwind-merge": "^3.5.0",
     "zustand": "^5.0.12"
   }

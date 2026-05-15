@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { MoreHorizontal, Trash2, Check, RefreshCw, ChevronDown } from 'lucide-react'
+import { MoreHorizontal, Trash2, Check, RefreshCw, ChevronDown, Loader } from 'lucide-react'
 import type { TimeEntry, Matter } from '../../../shared/types'
 import { useStore } from '../store'
-import { cn, formatHours } from '../lib/utils'
+import { cn, formatHours, ipc } from '../lib/utils'
 import { StatusBadge, ConfidenceBadge } from './Badge'
 
 interface EntryCardProps {
@@ -22,6 +22,7 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
   const [showMatterPicker, setShowMatterPicker] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
   const [matterSearch, setMatterSearch] = useState('')
+  const [isRegenerating, setIsRegenerating] = useState(false)
 
   const descRef = useRef<HTMLTextAreaElement>(null)
   const hoursRef = useRef<HTMLInputElement>(null)
@@ -61,6 +62,21 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
       updateEntry(entry.id, { hours: Math.round(parsed * 10) / 10 })
     } else {
       setHoursValue(String(entry.hours))
+    }
+  }
+
+  async function handleRegenerate() {
+    setIsRegenerating(true)
+    setShowMenu(false)
+    try {
+      const result = await ipc<{ description: string | null }>('entries:generate-description', { entryId: entry.id })
+      if (result.description) {
+        await updateEntry(entry.id, { description: result.description })
+      }
+    } catch (e) {
+      console.error('Regenerate failed:', e)
+    } finally {
+      setIsRegenerating(false)
     }
   }
 
@@ -215,9 +231,9 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
         )}
 
         {/* Source label */}
-        {entry.source === 'manual' && (
-          <p className="mt-1 text-[11px] text-gray-400">Manual entry</p>
-        )}
+        <p className="mt-1 text-[11px] text-gray-400">
+          {entry.source === 'manual' ? 'Manual entry' : 'Auto-captured'}
+        </p>
       </div>
 
       {/* Action buttons — appear on hover */}
@@ -249,9 +265,10 @@ export function EntryCard({ entry, matters, isSelected, onToggleSelect }: EntryC
                 <Check size={12} className="text-sage-500" /> Approve
               </button>
             )}
-            <button onClick={() => { /* TODO: regenerate */ setShowMenu(false) }}
-              className="w-full text-left px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2 cursor-pointer">
-              <RefreshCw size={12} /> Regenerate description
+            <button onClick={handleRegenerate} disabled={isRegenerating}
+              className="w-full text-left px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2 cursor-pointer disabled:opacity-50">
+              {isRegenerating ? <Loader size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+              Regenerate description
             </button>
             <div className="border-t border-gray-100 mt-1 pt-1">
               <button onClick={() => { deleteEntries([entry.id]); setShowMenu(false) }}

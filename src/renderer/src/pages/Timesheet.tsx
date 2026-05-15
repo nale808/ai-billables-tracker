@@ -7,7 +7,7 @@ import {
 import { useStore } from '../store'
 import { Button } from '../components/Button'
 import { EntryCard } from '../components/EntryCard'
-import { cn, formatHours, today } from '../lib/utils'
+import { cn, formatHours, today, ipc } from '../lib/utils'
 import type { TimeEntry } from '../../../shared/types'
 
 export function Timesheet() {
@@ -21,6 +21,7 @@ export function Timesheet() {
     visibleEntries, totalHours
   } = useStore()
 
+  const [currentWindow, setCurrentWindow] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showSortMenu, setShowSortMenu] = useState(false)
   const [showFilterMenu, setShowFilterMenu] = useState(false)
@@ -49,6 +50,20 @@ export function Timesheet() {
     loadMatters()
     loadEntries()
   }, [])
+
+  // Poll tracking status for current window display
+  useEffect(() => {
+    if (!isTracking) { setCurrentWindow(null); return }
+    const poll = async () => {
+      try {
+        const status = await ipc<{ active: boolean; currentWindow: string | null }>('tracking:status')
+        setCurrentWindow(status.currentWindow)
+      } catch { /* ignore */ }
+    }
+    poll()
+    const timer = setInterval(poll, 5000)
+    return () => clearInterval(timer)
+  }, [isTracking])
 
   const visible = visibleEntries()
   const allVisibleSelected = visible.length > 0 && visible.every(e => selectedIds.has(e.id))
@@ -88,12 +103,15 @@ export function Timesheet() {
             {formatHours(hours)} hrs tracked
             {unapproved > 0 && <span className="text-amber-500">· {unapproved} draft{unapproved !== 1 ? 's' : ''}</span>}
             {isTracking && (
-              <span className="flex items-center gap-1 text-sage-600">
-                <span className="relative flex h-2 w-2">
+              <span className="flex items-center gap-1 text-sage-600 max-w-xs">
+                <span className="relative flex h-2 w-2 shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sage-400 opacity-75" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-sage-500" />
                 </span>
                 Tracking
+                {currentWindow && (
+                  <span className="text-gray-400 truncate" title={currentWindow}>· {currentWindow}</span>
+                )}
               </span>
             )}
           </p>

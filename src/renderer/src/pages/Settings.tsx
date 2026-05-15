@@ -10,7 +10,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultRate: 350,
   watchedFolders: [],
   autoStart: false,
-  dailyTargetHours: 6
+  dailyTargetHours: 6,
+  captureWindowTitle: true,
+  captureScreenshots: true,
+  screenshotIntervalMinutes: 5,
+  windowPollIntervalSeconds: 10,
+  minActivityDurationSeconds: 60
 }
 
 const PROVIDER_MODELS: Record<LLMProviderType, string[]> = {
@@ -209,6 +214,71 @@ export function Settings() {
                 className="w-24 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
               />
             </div>
+          </div>
+        </section>
+
+        {/* Activity Capture */}
+        <section>
+          <h3 className="text-sm font-semibold text-gray-900 mb-1">Activity Capture</h3>
+          <p className="text-xs text-gray-400 mb-3">Screenshots are stored locally and sent to your configured AI provider.</p>
+          <div className="space-y-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.captureWindowTitle ?? true}
+                onChange={e => setSettings(s => ({ ...s, captureWindowTitle: e.target.checked }))}
+                className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
+              />
+              <span className="text-sm text-gray-700">Capture active window titles</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.captureScreenshots ?? true}
+                onChange={e => setSettings(s => ({ ...s, captureScreenshots: e.target.checked }))}
+                className="w-3.5 h-3.5 rounded border-gray-300 accent-sage-500 cursor-pointer"
+              />
+              <span className="text-sm text-gray-700">Take periodic screenshots for AI analysis</span>
+            </label>
+
+            {(settings.captureScreenshots ?? true) && (
+              <div className="ml-5">
+                <label className="text-xs text-gray-500 block mb-1">Screenshot interval (minutes)</label>
+                <input
+                  type="number" min="1" max="60"
+                  value={settings.screenshotIntervalMinutes ?? 5}
+                  onChange={e => setSettings(s => ({ ...s, screenshotIntervalMinutes: parseInt(e.target.value) || 5 }))}
+                  className="w-20 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="text-xs text-gray-500 block mb-1">Window poll interval (seconds)</label>
+              <input
+                type="number" min="5" max="60"
+                value={settings.windowPollIntervalSeconds ?? 10}
+                onChange={e => setSettings(s => ({ ...s, windowPollIntervalSeconds: parseInt(e.target.value) || 10 }))}
+                className="w-20 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs text-gray-500 block mb-1">Min. activity duration (seconds)</label>
+              <input
+                type="number" min="10" max="600"
+                value={settings.minActivityDurationSeconds ?? 60}
+                onChange={e => setSettings(s => ({ ...s, minActivityDurationSeconds: parseInt(e.target.value) || 60 }))}
+                className="w-24 text-sm border border-gray-200 rounded px-3 py-1.5 focus:outline-none focus:border-sage-400"
+              />
+            </div>
+
+            <Button variant="secondary" size="sm" onClick={async () => {
+              await ipc('tracking:clear-screenshots')
+            }}>
+              Clear Saved Screenshots
+            </Button>
           </div>
         </section>
 

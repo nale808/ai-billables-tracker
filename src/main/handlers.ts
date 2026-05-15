@@ -1,8 +1,10 @@
-import { ipcMain, dialog } from 'electron'
+import { ipcMain, dialog, app } from 'electron'
 import { getDb, generateId, today } from './db'
-import type { Client, Matter, TimeEntry } from '../shared/types'
+import type { Client, Matter, TimeEntry, AppSettings } from '../shared/types'
 import fs from 'fs'
 import path from 'path'
+import { tracker } from './tracker'
+import { callLLM, buildDescriptionPrompt } from './llm'
 
 // ─── Clients ──────────────────────────────────────────────────────────────────
 
@@ -259,18 +261,118 @@ ipcMain.handle('settings:set', (_e, settings: Record<string, unknown>) => {
 
 // ─── Activity tracking ────────────────────────────────────────────────────────
 
-let trackingActive = false
+export function loadSettingsFromDb(): AppSettings {
+  const db = getDb()
+  const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[]
+  const raw: Record<string, unknown> = {}
+  for (const r of rows) {
+    try { raw[r.key] = JSON.parse(r.value) } catch { raw[r.key] = r.value }
+  }
 
-ipcMain.handle('tracking:start', () => {
-  trackingActive = true
-  // TODO: start watchers (Outlook, file system, window tracker)
-  console.log('[tracking] Started')
+  const defaults: AppSettings = {
+    llm: { provider: 'openai', apiKey: '', model: 'gpt-4o', baseUrl: '' },
+    roundingIncrement: 6,
+    defaultRate: 350,
+    watchedFolders: [],
+    autoStart: false,
+    dailyTargetHours: 6,
+    captureWindowTitle: true,
+    captureScreenshots: true,
+    screenshotIntervalMinutes: 5,
+    windowPollIntervalSeconds: 10,
+    minActivityDurationSeconds: 60
+  }
+
+  return { ...defaults, ...(raw as Partial<AppSettings>), llm: { ...defaults.llm, ...((raw.llm as object) ?? {}) } }
+}
+
+ipcMain.handle('tracking:start', async () => {
+  const settings = loadSettingsFromDb()
+  tracker.start(settings)
 })
 
-ipcMain.handle('tracking:stop', () => {
-  trackingActive = false
-  // TODO: stop all watchers
-  console.log('[tracking] Stopped')
+ipcMain.handle('tracking:stop', async () => {
+  tracker.stop()
+  await tracker.flushDayToEntries(today())
 })
 
-ipcMain.handle('tracking:status', () => trackingActive)
+ipcMain.handle('tracking:status', () => {
+  const status = tracker.getStatus()
+  return { active: status.active, currentWindow: status.currentWindow }
+})
+
+ipcMain.handle('tracking:screenshot-now', async () => {
+  await tracker.takeAndAnalyzeScreenshot()
+})
+
+ipcMain.handle('tracking:flush-day', async (_e, { date }: { date: string }) => {
+  await tracker.flushDayToEntries(date)
+})
+
+ipcMain.handle('tracking:clear-screenshots', () => {
+  tracker.clearScreenshots()
+})
+
+ipcMain.handle('activities:list', (_e, { limit = 50 }: { limit?: number } = {}) => {
+  return getDb().prepare(`
+    SELECT id, type, source, title, metadata, started_at as startedAt,
+           ended_at as endedAt, duration_seconds as durationSeconds,
+           matter_id as matterId, classification_confidence as classificationConfidence,
+           screenshot_analysis_id as screenshotAnalysisId, status, created_at as createdAt
+    FROM activities ORDER BY started_at DESC LIMIT ?
+  `).all(limit)
+})
+
+// ─── Description generation ───────────────────────────────────────────────────
+
+ipcMain.handle('entries:generate-description', async (_e, { entryId }: { entryId: number }) => {
+  const db = getDb()
+  const entry = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId) as Record<string, unknown> | undefined
+  if (!entry) return { description: null }
+
+  const activityIds = JSON.parse((entry.activity_ids as string) || '[]') as number[]
+  const activities = activityIds.length
+    ? db.prepare(`SELECT title, metadata FROM activities WHERE id IN (${activityIds.map(() => '?').join(',')})`)
+        .all(...activityIds) as Array<{ title: string; metadata: string }>
+    : []
+
+  const contextLines = activities.map(a => {
+    try {
+      const meta = JSON.parse(a.metadata || '{}') as Record<string, string>
+      return [a.title, meta.screenshotContext].filter(Boolean).join(' — ')
+    } catch {
+      return a.title
+    }
+  }).filter(Boolean)
+
+  const matterRow = entry.matter_id
+    ? db.prepare(`
+        SELECT m.name, c.name as clientName
+        FROM matters m JOIN clients c ON c.id = m.client_id WHERE m.id = ?
+      `).get(entry.matter_id as string) as { name: string; clientName: string } | undefined
+    : undefined
+
+  const settings = loadSettingsFromDb()
+  if (!settings.llm.apiKey && settings.llm.provider !== 'ollama') {
+    return { description: null }
+  }
+
+  try {
+    const prompt = buildDescriptionPrompt({
+      hours: entry.hours as number,
+      matterName: matterRow?.name,
+      clientName: matterRow?.clientName,
+      contextLines,
+      isManual: activityIds.length === 0
+    })
+
+    const screenshotsDir = path.join(app.getPath('userData'), 'screenshots')
+    void screenshotsDir  // available for future enhancement
+
+    const description = await callLLM(settings.llm, prompt)
+    return { description: description.trim() || null }
+  } catch (e) {
+    console.error('[handlers] generate-description failed:', e)
+    return { description: null }
+  }
+})

@@ -1,7 +1,8 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, shell } from 'electron'
 import path from 'path'
-import { initDb } from './db'
+import { initDb, today } from './db'
 import './handlers'
+import { tracker } from './tracker'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -65,6 +66,11 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', async () => {
+  const status = tracker.getStatus()
+  if (status.active) {
+    tracker.stop()
+    await tracker.flushDayToEntries(today())
+  }
   mainWindow?.removeAllListeners('close')
 })

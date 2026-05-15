@@ -97,7 +97,35 @@ function migrate(db: Database.Database): void {
       key TEXT PRIMARY KEY,
       value TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS window_observations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      process_name TEXT NOT NULL,
+      window_title TEXT NOT NULL,
+      url TEXT,
+      observed_at DATETIME NOT NULL,
+      session_id TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS screenshot_analyses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      screenshot_path TEXT,
+      llm_response TEXT,
+      extracted_title TEXT,
+      extracted_context TEXT,
+      matter_id TEXT REFERENCES matters(id),
+      confidence REAL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `)
+
+  // Version-gated schema additions
+  const version = db.pragma('user_version', { simple: true }) as number
+  if (version < 2) {
+    db.exec(`ALTER TABLE activities ADD COLUMN screenshot_analysis_id INTEGER REFERENCES screenshot_analyses(id)`)
+    db.pragma('user_version = 2')
+  }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
